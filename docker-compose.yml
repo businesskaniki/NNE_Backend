@@ -5,6 +5,12 @@ services:
       - "8000:8000"
     volumes:
       - .:/app
+    environment:
+      DB_NAME: nne_db
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_HOST: db
+      DB_PORT: 5432
     depends_on:
       - db
 
