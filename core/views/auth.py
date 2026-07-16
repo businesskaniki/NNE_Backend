@@ -1,77 +1,79 @@
-from rest_framework import generics, permissions, status
-from rest_framework.response import Response
+import random
+from django.core.mail import send_mail
 from rest_framework.views import APIView
-from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework.response import Response
+from rest_framework import status
+from django.contrib.auth import get_user_model
 
-from ..models.auth import User
-from ..serializers.auth import LoginSerializer, RegisterSerializer, UserSerializer
+from ..models.otp import EmailOTP
+from ..serializers.auth import (
+    RegisterSerializer,
+    VerifyOTPSerializer,
+    ResendOTPSerializer,
+    LoginSerializer,
+)
+
+User = get_user_model()
 
 
-class RegisterView(generics.CreateAPIView):
-    queryset = User.objects.all()
-    permission_classes = [permissions.AllowAny]
-    serializer_class = RegisterSerializer
-
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
+class RegisterView(APIView):
+    def post(self, request):
+        serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = serializer.save()
-        tokens = self._get_tokens(user)
+        serializer.save()
+
         return Response(
-            {
-                'user': UserSerializer(user).data,
-                'access': tokens['access'],
-                'refresh': tokens['refresh'],
-            },
+            {"message": "Registration successful. OTP sent to email."},
             status=status.HTTP_201_CREATED,
         )
 
-    def _get_tokens(self, user):
-        refresh = RefreshToken.for_user(user)
-        return {'refresh': str(refresh), 'access': str(refresh.access_token)}
+
+class VerifyOTPView(APIView):
+    def post(self, request):
+        serializer = VerifyOTPSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        otp_obj = serializer.validated_data["otp_obj"]
+        user = otp_obj.user
+
+        user.is_active = True
+        user.save()
+
+        otp_obj.is_used = True
+        otp_obj.save()
+
+        return Response({"message": "Email verified successfully"})
+
+
+class ResendOTPView(APIView):
+    def post(self, request):
+        serializer = ResendOTPSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = User.objects.get(email=serializer.validated_data["email"])
+
+        if user.is_active:
+            return Response(
+                {"message": "Email already verified"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        otp = str(random.randint(100000, 999999))
+
+        EmailOTP.objects.create(user=user, otp=otp)
+
+        send_mail(
+            subject="Resend OTP",
+            message=f"Your OTP is: {otp}",
+            from_email=None,
+            recipient_list=[user.email],
+        )
+
+        return Response({"message": "OTP resent successfully"})
 
 
 class LoginView(APIView):
-    permission_classes = [permissions.AllowAny]
-
     def post(self, request):
-        serializer = LoginSerializer(data=request.data, context={'request': request})
+        serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = serializer.validated_data['user']
-        tokens = self._get_tokens(user)
-        return Response(
-            {
-                'user': UserSerializer(user).data,
-                'access': tokens['access'],
-                'refresh': tokens['refresh'],
-            },
-            status=status.HTTP_200_OK,
-        )
-
-    def _get_tokens(self, user):
-        refresh = RefreshToken.for_user(user)
-        return {'refresh': str(refresh), 'access': str(refresh.access_token)}
-
-
-class UserProfileView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
-
-    def get(self, request):
-        serializer = UserSerializer(request.user)
-        return Response(serializer.data, status=status.HTTP_200_OK)
-
-
-class RefreshTokenView(APIView):
-    permission_classes = [permissions.AllowAny]
-
-    def post(self, request):
-        refresh_token = request.data.get('refresh')
-        if not refresh_token:
-            return Response({'detail': 'Refresh token is required.'}, status=status.HTTP_400_BAD_REQUEST)
-
-        try:
-            refresh = RefreshToken(refresh_token)
-        except Exception:
-            return Response({'detail': 'Invalid refresh token.'}, status=status.HTTP_400_BAD_REQUEST)
-
-        return Response({'access': str(refresh.access_token)}, status=status.HTTP_200_OK)
+        return Response(serializer.validated_data)
