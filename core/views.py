@@ -1,3 +1,3 @@
-from django.shortcuts import render
+from .views.auth import LoginView, RefreshTokenView, RegisterView, UserProfileView
 
-# Create your views here.
+__all__ = ['LoginView', 'RefreshTokenView', 'RegisterView', 'UserProfileView']
